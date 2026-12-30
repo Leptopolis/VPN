@@ -49,15 +49,47 @@ class ConfigGenerator:
             },
         }
 
+    def _direct_outbound(self) -> dict:
+        return {
+            "tag": "direct",
+            "protocol": "freedom",
+            "settings": {},
+        }
+
+    def _block_outbound(self) -> dict:
+        return {
+            "tag": "block",
+            "protocol": "blackhole",
+            "settings": {},
+        }
+
     def generate_client_config(self, mode: str = "proxy") -> dict:
+        # Общие правила: локальные сети — напрямую, QUIC (UDP/443) — блокируем
+        routing_rules = [
+            {
+                "type": "field",
+                "network": "udp",
+                "port": "443",
+                "outboundTag": "block",
+            },
+            {
+                "type": "field",
+                "ip": [
+                    "10.0.0.0/8",
+                    "172.16.0.0/12",
+                    "192.168.0.0/16",
+                    "127.0.0.0/8",
+                    "169.254.0.0/16",
+                ],
+                "outboundTag": "direct",
+            },
+        ]
+
         if mode == "tun":
             return {
-                "log": {"loglevel": "info"},
+                "log": {"loglevel": "warning"},
                 "dns": {
-                    "servers": [
-                        {"address": "1.1.1.1"},
-                        {"address": "8.8.8.8"},
-                    ]
+                    "servers": ["1.1.1.1", "8.8.8.8"]
                 },
                 "inbounds": [
                     {
@@ -65,19 +97,30 @@ class ConfigGenerator:
                         "protocol": "tun",
                         "settings": {
                             "name": "tun0",
-                            "mtu": 1500,
-                            "gateway": ["10.0.0.1/24", "fc00::1/64"],
-                            "autoSystemRoutingTable": ["0.0.0.0/0", "::/0"],
+                            "mtu": 1400,
+                            "gateway": ["10.0.0.1/24"],
+                            "autoSystemRoutingTable": ["0.0.0.0/0"],
                             "autoOutboundsInterface": "auto",
-                            "autoSystemDnsToGateway": True,
                         },
                     }
                 ],
-                "outbounds": [self._proxy_outbound()],
+                "outbounds": [
+                    self._proxy_outbound(),
+                    self._direct_outbound(),
+                    self._block_outbound(),
+                ],
+                "routing": {
+                    "domainStrategy": "AsIs",
+                    "rules": routing_rules,
+                },
             }
 
+        # Режим локального прокси (SOCKS5 + HTTP)
         return {
-            "log": {"loglevel": "info"},
+            "log": {"loglevel": "warning"},
+            "dns": {
+                "servers": ["1.1.1.1", "8.8.8.8"]
+            },
             "inbounds": [
                 {
                     "tag": "socks-in",
@@ -94,7 +137,15 @@ class ConfigGenerator:
                     "settings": {},
                 },
             ],
-            "outbounds": [self._proxy_outbound()],
+            "outbounds": [
+                self._proxy_outbound(),
+                self._direct_outbound(),
+                self._block_outbound(),
+            ],
+            "routing": {
+                "domainStrategy": "AsIs",
+                "rules": routing_rules,
+            },
         }
 
     def config_to_json(self, config: dict = None, mode: str = "proxy") -> str:

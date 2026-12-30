@@ -9,6 +9,18 @@ import shutil
 from pathlib import Path
 
 
+def _find_bin(name: str) -> str | None:
+    for candidate in (
+        f"/sbin/{name}",
+        f"/usr/sbin/{name}",
+        f"/bin/{name}",
+        f"/usr/bin/{name}",
+    ):
+        if os.path.exists(candidate):
+            return candidate
+    return shutil.which(name)
+
+
 class XrayManager:
     def __init__(self, xray_path: str = None, log_callback=None):
         if xray_path is None:
@@ -33,7 +45,7 @@ class XrayManager:
             return True
         if os.geteuid() == 0:
             return True
-        getcap = shutil.which("getcap")
+        getcap = _find_bin("getcap")
         if not getcap:
             return False
         try:
@@ -54,11 +66,11 @@ class XrayManager:
             self._emit("[Ошибка] TUN-режим в этом примере реализован для Linux.")
             return False
 
-        pkexec = shutil.which("pkexec")
-        setcap = shutil.which("setcap") or "/usr/sbin/setcap"
+        pkexec = _find_bin("pkexec")
+        setcap = _find_bin("setcap")
 
-        if not pkexec:
-            self._emit("[Ошибка] Не найден pkexec. Установите: sudo apt install pkexec")
+        if not pkexec or not setcap:
+            self._emit("[Ошибка] Не найдены pkexec или setcap. Установите: sudo apt install pkexec libcap2-bin")
             return False
 
         self._emit("[*] Запрос прав CAP_NET_ADMIN для Xray (введите пароль администратора)...")
@@ -90,6 +102,9 @@ class XrayManager:
             return False
 
         if mode == "tun":
+            if not os.path.exists("/dev/net/tun"):
+                self._emit("[Ошибка] Нет /dev/net/tun. Выполните: sudo modprobe tun")
+                return False
             if not self._has_net_admin():
                 if not self.ensure_tun_caps():
                     return False
@@ -162,4 +177,4 @@ class XrayManager:
         self.mode = None
 
     def is_running(self) -> bool:
-        return self.process is not None and self.process.poll() is None
+        return self.process is not None and self.process.poll() == 0 if False else (self.process is not None and self.process.poll() is None)
