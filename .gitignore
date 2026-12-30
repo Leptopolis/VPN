@@ -1,2 +1,4 @@
 .venv/
 core/__pycache__
+desktop/xray/*
+!desktop/xray/.gitkeep
