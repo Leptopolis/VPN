@@ -11,16 +11,17 @@ from PyQt5.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
-    QTextEdit,
+    QPlainTextEdit,
     QMessageBox,
     QFormLayout,
     QGroupBox,
     QCheckBox,
     QComboBox,
+    QStackedWidget,
+    QSizePolicy,
 )
 from PyQt5.QtCore import Qt, pyqtSignal, QObject, QTimer
 
-# Добавляем корень проекта в путь импорта
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from core.models import AppSettings, VlessConfig, ConnectionMode
@@ -41,8 +42,9 @@ class LogBridge(QObject):
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("VLESS Reality VPN (Desktop)")
-        self.setMinimumWidth(680)
+        self.setWindowTitle("VLESS Reality VPN")
+        self.resize(820, 560)
+        self.setMinimumSize(740, 500)
 
         self.log_bridge = LogBridge()
         self.log_bridge.log_signal.connect(self.append_log)
@@ -53,26 +55,134 @@ class MainWindow(QMainWindow):
         )
         self.settings = AppSettings()
 
-        central = QWidget()
-        self.setCentralWidget(central)
-        main_layout = QVBoxLayout(central)
+        self._build_ui()
+        self.load_settings()
 
-        # --- Блок импорта VLESS-ссылки ---
-        link_group = QGroupBox("Быстрый импорт VLESS-ссылки")
-        link_layout = QHBoxLayout(link_group)
+        if self.auto_connect_cb.isChecked():
+            QTimer.singleShot(600, self.connect)
+
+    # ------------------------------------------------------------------
+    # UI
+    # ------------------------------------------------------------------
+    def _build_ui(self):
+        root = QWidget()
+        self.setCentralWidget(root)
+        root_layout = QHBoxLayout(root)
+        root_layout.setContentsMargins(0, 0, 0, 0)
+        root_layout.setSpacing(0)
+
+        # --- Sidebar ---
+        sidebar = QWidget()
+        sidebar.setObjectName("Sidebar")
+        sidebar.setFixedWidth(190)
+        side_layout = QVBoxLayout(sidebar)
+        side_layout.setContentsMargins(12, 12, 12, 12)
+        side_layout.setSpacing(6)
+
+        title = QLabel("VLESS VPN")
+        title.setObjectName("AppTitle")
+        side_layout.addWidget(title)
+
+        self.nav_home_btn = QPushButton("  Подключение")
+        self.nav_settings_btn = QPushButton("  Настройки")
+        self.nav_logs_btn = QPushButton("  Логи")
+
+        for btn in (self.nav_home_btn, self.nav_settings_btn, self.nav_logs_btn):
+            btn.setProperty("class", "NavBtn")
+            btn.setCursor(Qt.PointingHandCursor)
+            side_layout.addWidget(btn)
+
+        side_layout.addStretch()
+
+        self.nav_home_btn.clicked.connect(lambda: self.switch_page(0))
+        self.nav_settings_btn.clicked.connect(lambda: self.switch_page(1))
+        self.nav_logs_btn.clicked.connect(lambda: self.switch_page(2))
+
+        root_layout.addWidget(sidebar)
+
+        # --- Main Stack ---
+        self.stack = QStackedWidget()
+        root_layout.addWidget(self.stack, 1)
+
+        self.stack.addWidget(self._build_home_page())
+        self.stack.addWidget(self._build_settings_page())
+        self.stack.addWidget(self._build_logs_page())
+
+        self.switch_page(0)
+
+    def _build_home_page(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(24, 24, 24, 24)
+        layout.setSpacing(16)
+
+        # Header / Status
+        header_card = QGroupBox("Состояние подключения")
+        h_layout = QVBoxLayout(header_card)
+        h_layout.setSpacing(10)
+
+        self.status_badge = QLabel("Отключено")
+        self.status_badge.setObjectName("StatusBadge")
+        self.status_badge.setAlignment(Qt.AlignCenter)
+        self.status_badge.setFixedWidth(160)
+        h_layout.addWidget(self.status_badge, alignment=Qt.AlignLeft)
+
+        self.server_summary = QLabel("Сервер не выбран")
+        self.server_summary.setStyleSheet("color: #a6adc8; font-size: 14px;")
+        h_layout.addWidget(self.server_summary)
+
+        self.connect_btn = QPushButton("Подключиться")
+        self.connect_btn.setObjectName("BigConnectBtn")
+        self.connect_btn.setCursor(Qt.PointingHandCursor)
+        self.connect_btn.setMinimumHeight(58)
+        self.connect_btn.clicked.connect(self.toggle_connection)
+        h_layout.addWidget(self.connect_btn)
+
+        layout.addWidget(header_card)
+
+        # Mode & Quick toggles
+        mode_card = QGroupBox("Режим и параметры")
+        mode_layout = QFormLayout(mode_card)
+        mode_layout.setSpacing(10)
+
+        self.mode_combo = QComboBox()
+        self.mode_combo.addItem("TUN — весь трафик компьютера через VPN", ConnectionMode.TUN.value)
+        self.mode_combo.addItem("Прокси (SOCKS5 / HTTP)", ConnectionMode.PROXY.value)
+        mode_layout.addRow("Режим работы:", self.mode_combo)
+
+        opts_row = QHBoxLayout()
+        self.auto_connect_cb = QCheckBox("Автоподключение при запуске")
+        self.block_quic_cb = QCheckBox("Блокировать QUIC (UDP/443)")
+        opts_row.addWidget(self.auto_connect_cb)
+        opts_row.addWidget(self.block_quic_cb)
+        opts_row.addStretch()
+        mode_layout.addRow(opts_row)
+
+        layout.addWidget(mode_card)
+
+        # Quick VLESS link import
+        link_card = QGroupBox("Быстрый импорт VLESS-ссылки")
+        link_layout = QHBoxLayout(link_card)
         self.link_input = QLineEdit()
-        self.link_input.setPlaceholderText(
-            "vless://uuid@ip:443?security=reality&pbk=...&sid=...&sni=..."
-        )
-        self.parse_btn = QPushButton("Разобрать ссылку")
+        self.link_input.setPlaceholderText("Вставьте vless://uuid@ip:443?security=reality&pbk=...&sid=...&sni=...")
+        self.parse_btn = QPushButton("Импортировать")
         self.parse_btn.clicked.connect(self.parse_link)
-        link_layout.addWidget(self.link_input)
+        link_layout.addWidget(self.link_input, 1)
         link_layout.addWidget(self.parse_btn)
-        main_layout.addWidget(link_group)
 
-        # --- Параметры подключения ---
-        form_group = QGroupBox("Параметры подключения")
+        layout.addWidget(link_card)
+        layout.addStretch()
+        return page
+
+    def _build_settings_page(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(24, 24, 24, 24)
+        layout.setSpacing(16)
+
+        form_group = QGroupBox("Параметры VLESS + Reality")
         form = QFormLayout(form_group)
+        form.setSpacing(10)
 
         self.ip_input = QLineEdit()
         self.port_input = QLineEdit("443")
@@ -91,89 +201,80 @@ class MainWindow(QMainWindow):
         form.addRow("SNI (маскировка):", self.sni_input)
         form.addRow("Flow:", self.flow_input)
         form.addRow("Fingerprint (fp):", self.fp_input)
-        main_layout.addWidget(form_group)
 
-        # --- Режим работы ---
-        mode_group = QGroupBox("Режим работы")
-        mode_layout = QHBoxLayout(mode_group)
-        self.mode_combo = QComboBox()
-        self.mode_combo.addItem(
-            "Прокси (SOCKS5/HTTP)", ConnectionMode.PROXY.value
-        )
-        self.mode_combo.addItem(
-            "TUN — весь трафик компьютера через VPN", ConnectionMode.TUN.value
-        )
-        mode_layout.addWidget(QLabel("Режим:"))
-        mode_layout.addWidget(self.mode_combo)
-        main_layout.addWidget(mode_group)
+        layout.addWidget(form_group)
 
-        # --- Дополнительные опции ---
-        opts_layout = QHBoxLayout()
-        self.auto_connect_cb = QCheckBox("Автоподключение при запуске")
-        self.block_quic_cb = QCheckBox("Блокировать QUIC (UDP/443)")
-        self.block_quic_cb.setChecked(True)
-        opts_layout.addWidget(self.auto_connect_cb)
-        opts_layout.addWidget(self.block_quic_cb)
-        main_layout.addLayout(opts_layout)
+        btn_row = QHBoxLayout()
+        self.save_btn = QPushButton("Сохранить настройки")
+        self.save_btn.clicked.connect(self.save_settings_clicked)
+        btn_row.addStretch()
+        btn_row.addWidget(self.save_btn)
+        layout.addLayout(btn_row)
+        layout.addStretch()
+        return page
 
-        # --- Кнопки управления ---
-        btn_layout = QHBoxLayout()
-        self.connect_btn = QPushButton("Подключиться")
-        self.disconnect_btn = QPushButton("Отключиться")
-        self.disconnect_btn.setEnabled(False)
-        self.connect_btn.clicked.connect(self.connect)
-        self.disconnect_btn.clicked.connect(self.disconnect)
-        btn_layout.addWidget(self.connect_btn)
-        btn_layout.addWidget(self.disconnect_btn)
-        main_layout.addLayout(btn_layout)
+    def _build_logs_page(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(24, 24, 24, 24)
+        layout.setSpacing(12)
 
-        # --- Статус ---
-        self.status_label = QLabel("Статус: Отключено")
-        self.status_label.setAlignment(Qt.AlignCenter)
-        self.status_label.setStyleSheet("font-weight: bold; padding: 6px;")
-        main_layout.addWidget(self.status_label)
+        top_row = QHBoxLayout()
+        top_row.addWidget(QLabel("Лог Xray-core:"))
+        top_row.addStretch()
+        clear_btn = QPushButton("Очистить")
+        clear_btn.clicked.connect(lambda: self.log_output.clear())
+        top_row.addWidget(clear_btn)
+        layout.addLayout(top_row)
 
-        # --- Лог ---
-        main_layout.addWidget(QLabel("Лог Xray-core:"))
-        self.log_output = QTextEdit()
+        self.log_output = QPlainTextEdit()
         self.log_output.setReadOnly(True)
-        main_layout.addWidget(self.log_output)
+        self.log_output.setMaximumBlockCount(2000)
+        layout.addWidget(self.log_output, 1)
+        return page
 
-        # Загружаем настройки и при необходимости автоподключаемся
-        self.load_settings()
+    def switch_page(self, index: int):
+        self.stack.setCurrentIndex(index)
+        self._set_nav_active(self.nav_home_btn, index == 0)
+        self._set_nav_active(self.nav_settings_btn, index == 1)
+        self._set_nav_active(self.nav_logs_btn, index == 2)
 
-        if self.auto_connect_cb.isChecked():
-            QTimer.singleShot(600, self.connect)
+    @staticmethod
+    def _set_nav_active(btn: QPushButton, active: bool):
+        btn.setProperty("active", "true" if active else "false")
+        btn.style().unpolish(btn)
+        btn.style().polish(btn)
+
+    def _set_status_ui(self, text: str, connected: bool = False, error: bool = False):
+        self.status_badge.setText(text)
+        self.status_badge.setProperty("connected", "true" if connected else "false")
+        self.status_badge.setProperty("error", "true" if error else "false")
+        self.status_badge.style().unpolish(self.status_badge)
+        self.status_badge.style().polish(self.status_badge)
+
+        self.connect_btn.setText("Отключиться" if connected else "Подключиться")
+        self.connect_btn.setProperty("connected", "true" if connected else "false")
+        self.connect_btn.style().unpolish(self.connect_btn)
+        self.connect_btn.style().polish(self.connect_btn)
+
+        self.mode_combo.setEnabled(not connected)
+
+    def _update_server_summary(self):
+        ip = self.ip_input.text().strip()
+        port = self.port_input.text().strip() or "443"
+        sni = self.sni_input.text().strip()
+        mode = self.mode_combo.currentText()
+        if ip:
+            self.server_summary.setText(f"Сервер: {ip}:{port}  •  SNI: {sni}  •  {mode}")
+        else:
+            self.server_summary.setText("Сервер не выбран")
 
     # ------------------------------------------------------------------
-    # Настройки
+    # Settings
     # ------------------------------------------------------------------
     def load_settings(self):
         path = settings_file()
         self.settings = AppSettings.load(path)
-
-        # Миграция со старого плоского settings.json (если есть)
-        if not self.settings.profile.server_ip and path.exists():
-            try:
-                import json
-                with open(path, "r", encoding="utf-8") as f:
-                    old = json.load(f)
-                if old.get("ip"):
-                    self.settings.profile = VlessConfig(
-                        server_ip=old.get("ip", ""),
-                        port=int(old.get("port", 443) or 443),
-                        uuid=old.get("uuid", ""),
-                        public_key=old.get("pbk", ""),
-                        short_id=old.get("sid", ""),
-                        sni=old.get("sni", "www.sony.com"),
-                        flow=old.get("flow", "xtls-rprx-vision"),
-                    ).clean()
-                    self.settings.mode = ConnectionMode(
-                        old.get("mode", ConnectionMode.PROXY.value)
-                    )
-                    self.settings.auto_connect = bool(old.get("auto_connect", False))
-            except Exception as e:
-                self.append_log(f"[Предупреждение] Не удалось мигрировать старые настройки: {e}")
 
         p = self.settings.profile
         self.ip_input.setText(p.server_ip)
@@ -191,14 +292,19 @@ class MainWindow(QMainWindow):
 
         self.auto_connect_cb.setChecked(self.settings.auto_connect)
         self.block_quic_cb.setChecked(self.settings.block_quic)
+        self._update_server_summary()
         self.append_log("[OK] Настройки загружены.")
 
     def collect_settings(self) -> tuple[AppSettings, list[str]]:
+        port_raw = self.port_input.text().strip()
+        try:
+            port = int(port_raw or "443")
+        except ValueError:
+            port = 443
+
         profile = VlessConfig(
             server_ip=self.ip_input.text(),
-            port=int(self.port_input.text().strip() or "443")
-            if self.port_input.text().strip().isdigit()
-            else 443,
+            port=port,
             uuid=self.uuid_input.text(),
             public_key=self.pbk_input.text(),
             short_id=self.sid_input.text(),
@@ -209,10 +315,9 @@ class MainWindow(QMainWindow):
 
         errors = profile.validate()
 
-        mode_val = self.mode_combo.currentData()
         settings = AppSettings(
             profile=profile,
-            mode=ConnectionMode(mode_val),
+            mode=ConnectionMode(self.mode_combo.currentData()),
             auto_connect=self.auto_connect_cb.isChecked(),
             block_quic=self.block_quic_cb.isChecked(),
         ).clean()
@@ -223,11 +328,22 @@ class MainWindow(QMainWindow):
         try:
             self.settings, _ = self.collect_settings()
             self.settings.save(settings_file())
+            self._update_server_summary()
         except Exception as e:
             self.append_log(f"[Предупреждение] Не удалось сохранить настройки: {e}")
 
+    def save_settings_clicked(self):
+        settings, errors = self.collect_settings()
+        if errors:
+            QMessageBox.warning(self, "Ошибка конфигурации", "\n".join(errors))
+            return
+        self.settings = settings
+        self.save_settings()
+        QMessageBox.information(self, "Сохранено", "Настройки успешно сохранены.")
+        self.switch_page(0)
+
     # ------------------------------------------------------------------
-    # Импорт ссылки
+    # Link import
     # ------------------------------------------------------------------
     def parse_link(self):
         raw = self.link_input.text().strip()
@@ -249,18 +365,24 @@ class MainWindow(QMainWindow):
 
             self.save_settings()
             self.append_log("[OK] Параметры из ссылки заполнены и сохранены.")
+            self.switch_page(0)
         except (VlessLinkError, ValueError) as e:
             QMessageBox.critical(self, "Ошибка разбора", str(e))
 
     # ------------------------------------------------------------------
-    # Подключение / отключение
+    # Connect / Disconnect
     # ------------------------------------------------------------------
+    def toggle_connection(self):
+        if self.backend.is_running():
+            self.disconnect()
+        else:
+            self.connect()
+
     def connect(self):
         settings, errors = self.collect_settings()
         if errors:
-            QMessageBox.warning(
-                self, "Ошибка конфигурации", "\n".join(errors)
-            )
+            QMessageBox.warning(self, "Ошибка конфигурации", "\n".join(errors))
+            self.switch_page(1)
             return
 
         self.settings = settings
@@ -277,34 +399,26 @@ class MainWindow(QMainWindow):
 
         success = self.backend.start(config, mode=mode)
         if success:
-            self.connect_btn.setEnabled(False)
-            self.disconnect_btn.setEnabled(True)
-            self.mode_combo.setEnabled(False)
+            self._set_status_ui("Подключено", connected=True)
             if mode == ConnectionMode.TUN.value:
-                self.status_label.setText(
-                    "Статус: Подключено (TUN — весь трафик через VPN)"
-                )
+                self.status_badge.setToolTip("TUN — весь трафик идёт через VPN")
             else:
-                self.status_label.setText(
-                    f"Статус: Подключено (SOCKS5 127.0.0.1:{settings.socks_port}, "
-                    f"HTTP 127.0.0.1:{settings.http_port})"
+                self.status_badge.setToolTip(
+                    f"Прокси: SOCKS5 127.0.0.1:{settings.socks_port}, HTTP 127.0.0.1:{settings.http_port}"
                 )
         else:
-            self.status_label.setText("Статус: Ошибка запуска")
+            self._set_status_ui("Ошибка запуска", error=True)
             QMessageBox.critical(
-                self, "Ошибка", "Не удалось запустить Xray-core. Смотрите лог."
+                self, "Ошибка", "Не удалось запустить Xray-core. Смотрите вкладку «Логи»."
             )
 
     def disconnect(self):
         self.backend.stop()
-        self.connect_btn.setEnabled(True)
-        self.disconnect_btn.setEnabled(False)
-        self.mode_combo.setEnabled(True)
-        self.status_label.setText("Статус: Отключено")
+        self._set_status_ui("Отключено")
         self.append_log("[*] Xray-core остановлен.")
 
     def append_log(self, message: str):
-        self.log_output.append(message)
+        self.log_output.appendPlainText(message)
 
     def closeEvent(self, event):
         self.save_settings()
@@ -321,6 +435,7 @@ def load_stylesheet() -> str:
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)
+    app.setStyle("Fusion")
     qss = load_stylesheet()
     if qss:
         app.setStyleSheet(qss)

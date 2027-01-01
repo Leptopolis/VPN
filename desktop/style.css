@@ -1,8 +1,163 @@
-QMainWindow { background: #1e1e2e; color: #cdd6f4; }
-QLineEdit, QTextEdit, QComboBox {
-    background: #313244; color: #cdd6f4; border: 1px solid #45475a; border-radius: 6px; padding: 6px;
+/* Global */
+QMainWindow, QWidget {
+    background-color: #11111b;
+    color: #cdd6f4;
+    font-family: "Segoe UI", "Inter", "DejaVu Sans", sans-serif;
+    font-size: 13px;
 }
+
+/* Sidebar */
+#Sidebar {
+    background-color: #181825;
+    border-right: 1px solid #313244;
+}
+#AppTitle {
+    color: #cdd6f4;
+    font-size: 16px;
+    font-weight: 700;
+    padding: 16px 12px;
+}
+QPushButton.NavBtn {
+    background-color: transparent;
+    color: #a6adc8;
+    border: none;
+    border-radius: 8px;
+    padding: 10px 14px;
+    text-align: left;
+    font-weight: 600;
+}
+QPushButton.NavBtn:hover {
+    background-color: #313244;
+    color: #cdd6f4;
+}
+QPushButton.NavBtn[active="true"] {
+    background-color: #89b4fa;
+    color: #11111b;
+}
+
+/* Cards / Groups */
+QGroupBox {
+    background-color: #1e1e2e;
+    border: 1px solid #313244;
+    border-radius: 12px;
+    margin-top: 12px;
+    padding: 16px;
+    font-weight: 600;
+}
+QGroupBox::title {
+    subcontrol-origin: margin;
+    left: 14px;
+    padding: 0 6px;
+    color: #a6adc8;
+}
+
+/* Inputs */
+QLineEdit, QComboBox {
+    background-color: #313244;
+    color: #cdd6f4;
+    border: 1px solid #45475a;
+    border-radius: 8px;
+    padding: 8px 10px;
+    selection-background-color: #89b4fa;
+}
+QLineEdit:focus, QComboBox:focus {
+    border: 1px solid #89b4fa;
+}
+QLineEdit:disabled, QComboBox:disabled {
+    background-color: #23232f;
+    color: #6c7086;
+}
+
+/* Standard buttons */
 QPushButton {
-    background: #89b4fa; color: #1e1e2e; border-radius: 6px; padding: 8px 14px; font-weight: bold;
+    background-color: #313244;
+    color: #cdd6f4;
+    border: 1px solid #45475a;
+    border-radius: 8px;
+    padding: 8px 14px;
+    font-weight: 600;
 }
-QPushButton:disabled { background: #585b70; color: #a6adc8; }
+QPushButton:hover {
+    background-color: #45475a;
+}
+QPushButton:disabled {
+    background-color: #1e1e2e;
+    color: #585b70;
+    border-color: #2b2b3b;
+}
+
+/* Primary Big Connect Button */
+QPushButton#BigConnectBtn {
+    background-color: #89b4fa;
+    color: #11111b;
+    border: none;
+    border-radius: 14px;
+    font-size: 16px;
+    font-weight: 800;
+    padding: 16px 24px;
+}
+QPushButton#BigConnectBtn:hover {
+    background-color: #a6c8ff;
+}
+QPushButton#BigConnectBtn[connected="true"] {
+    background-color: #f38ba8;
+    color: #11111b;
+}
+QPushButton#BigConnectBtn[connected="true"]:hover {
+    background-color: #f6a5bc;
+}
+
+/* Status pill */
+QLabel#StatusBadge {
+    border-radius: 12px;
+    padding: 6px 14px;
+    font-weight: 700;
+    background-color: #313244;
+    color: #a6adc8;
+}
+QLabel#StatusBadge[connected="true"] {
+    background-color: rgba(166, 227, 161, 0.18);
+    color: #a6e3a1;
+}
+QLabel#StatusBadge[error="true"] {
+    background-color: rgba(243, 139, 168, 0.18);
+    color: #f38ba8;
+}
+
+/* Logs */
+QPlainTextEdit {
+    background-color: #181825;
+    color: #bac2de;
+    border: 1px solid #313244;
+    border-radius: 10px;
+    padding: 10px;
+    font-family: "JetBrains Mono", "Consolas", "DejaVu Sans Mono", monospace;
+    font-size: 12px;
+}
+
+/* Checkboxes */
+QCheckBox {
+    spacing: 8px;
+    color: #cdd6f4;
+}
+QCheckBox::indicator {
+    width: 18px;
+    height: 18px;
+    border-radius: 5px;
+    border: 1px solid #45475a;
+    background: #313244;
+}
+QCheckBox::indicator:checked {
+    background-color: #89b4fa;
+    border-color: #89b4fa;
+}
+
+/* Scrollbars */
+QScrollBar:vertical {
+    background: transparent;
+    width: 8px;
+}
+QScrollBar::handle:vertical {
+    background: #45475a;
+    border-radius: 4px;
+}
