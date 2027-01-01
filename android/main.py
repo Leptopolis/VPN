@@ -1,6 +1,5 @@
 import os
 import json
-import shutil
 from pathlib import Path
 
 from kivy.app import App
@@ -8,20 +7,16 @@ from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
 from kivy.uix.textinput import TextInput
 from kivy.uix.label import Label
-from kivy.uix.checkbox import CheckBox
 from kivy.clock import Clock
 from kivy.properties import StringProperty, BooleanProperty
 
-from jnius import autoclass, cast
+from jnius import autoclass
 
-# Общий core из android/core
 from core.models import AppSettings, VlessConfig, ConnectionMode
 from core.link_parser import extract_vless_link, parse_vless_link, VlessLinkError
 from core.config_generator import ConfigGenerator
 
 PythonActivity = autoclass("org.kivy.android.PythonActivity")
-Context = autoclass("android.content.Context")
-Intent = autoclass("android.content.Intent")
 VpnService = autoclass("android.net.VpnService")
 VlessVpnService = autoclass("org.example.vpn.VlessVpnService")
 
@@ -66,7 +61,6 @@ class MainScreen(BoxLayout):
         self.add_widget(self.log_output)
 
         self.load_settings()
-        self.prepare_binaries()
 
     def log(self, msg: str):
         def _append(*_):
@@ -77,23 +71,10 @@ class MainScreen(BoxLayout):
         activity = PythonActivity.mActivity
         return Path(activity.getFilesDir().getAbsolutePath())
 
-    def prepare_binaries(self):
-        """Копирует xray и tun2socks из APK assets в filesDir/bin и делает chmod 700."""
-        try:
-            activity = PythonActivity.mActivity
-            assets = activity.getAssets()
-            bin_dir = self.files_dir() / "bin"
-            bin_dir.mkdir(parents=True, exist_ok=True)
-
-            for name in ("xray", "tun2socks"):
-                dest = bin_dir / name
-                if not dest.exists():
-                    with assets.open(f"bin/{name}") as src, open(dest, "wb") as dst:
-                        shutil.copyfileobj(src, dst)
-                os.chmod(dest, 0o700)
-            self.log("[OK] Бинарники подготовлены.")
-        except Exception as e:
-            self.log(f"[Ошибка] Не удалось подготовить бинарники: {e}")
+    def native_lib_dir(self) -> Path:
+        activity = PythonActivity.mActivity
+        app_info = activity.getApplicationInfo()
+        return Path(app_info.nativeLibraryDir)
 
     def load_settings(self):
         path = self.files_dir() / "settings.json"
@@ -109,18 +90,25 @@ class MainScreen(BoxLayout):
         self.log("[OK] Настройки загружены.")
 
     def save_settings(self):
+        try:
+            port = int(self.port_input.text.strip() or "443")
+        except ValueError:
+            port = 443
+
         p = VlessConfig(
             server_ip=self.ip_input.text,
-            port=int(self.port_input.text or "443"),
+            port=port,
             uuid=self.uuid_input.text,
             public_key=self.pbk_input.text,
             short_id=self.sid_input.text,
             sni=self.sni_input.text,
             flow=self.flow_input.text,
         ).clean()
-        s = AppSettings(profile=p, mode=ConnectionMode.PROXY)
+
+        errors = p.validate()
+        s = AppSettings(profile=p, mode=ConnectionMode.PROXY).clean()
         s.save(self.files_dir() / "settings.json")
-        return s, p.validate()
+        return s, errors
 
     def parse_link(self, *_):
         try:
@@ -147,7 +135,6 @@ class MainScreen(BoxLayout):
     def start_vpn(self):
         activity = PythonActivity.mActivity
 
-        # 1. Запрос разрешения VpnService
         intent = VpnService.prepare(activity)
         if intent is not None:
             activity.startActivityForResult(intent, 0)
@@ -159,20 +146,29 @@ class MainScreen(BoxLayout):
             self.log("[Ошибка] " + "; ".join(errors))
             return
 
-        # 2. Генерируем proxy-конфиг (Xray слушает 127.0.0.1:10808)
+        lib_dir = self.native_lib_dir()
+        xray_path = lib_dir / "libxray.so"
+        tun2socks_path = lib_dir / "libtun2socks.so"
+
+        if not xray_path.exists() or not tun2socks_path.exists():
+            self.log(
+                f"[Ошибка] Нативные бинарники не найдены в {lib_dir}: "
+                f"xray={xray_path.exists()}, tun2socks={tun2socks_path.exists()}"
+            )
+            return
+
         gen = ConfigGenerator(settings.profile, settings)
         config = gen.generate_client_config(mode="proxy")
 
         config_path = self.files_dir() / "xray_config.json"
         config_path.write_text(json.dumps(config, indent=2), encoding="utf-8")
 
-        bin_dir = self.files_dir() / "bin"
-        xray_path = str(bin_dir / "xray")
-        tun2socks_path = str(bin_dir / "tun2socks")
-
-        # 3. Запуск нативного сервиса
         VlessVpnService.start(
-            activity, str(config_path), xray_path, tun2socks_path, 10808
+            activity,
+            str(config_path),
+            str(xray_path),
+            str(tun2socks_path),
+            10808,
         )
         self.connected = True
         self.status_label.text = "Статус: Подключено (VpnService + tun2socks)"

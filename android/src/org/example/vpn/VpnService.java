@@ -3,7 +3,6 @@ package org.example.vpn;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
-import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.net.VpnService;
@@ -13,7 +12,6 @@ import android.system.Os;
 import android.system.OsConstants;
 import android.util.Log;
 
-import java.io.File;
 import java.io.InputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
@@ -26,7 +24,6 @@ public class VlessVpnService extends VpnService {
     private ParcelFileDescriptor vpnInterface;
     private Process xrayProcess;
     private Process tun2socksProcess;
-    private Thread logThread;
 
     public static void start(Context context, String configPath, String xrayPath,
                              String tun2socksPath, int socksPort) {
@@ -53,6 +50,7 @@ public class VlessVpnService extends VpnService {
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && "STOP".equals(intent.getAction())) {
             stopVpn();
+            stopForeground(true);
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -106,22 +104,18 @@ public class VlessVpnService extends VpnService {
                 return;
             }
 
-            // 1. Запуск Xray (proxy-режим: socks 127.0.0.1:10808)
             ProcessBuilder xpb = new ProcessBuilder(xrayPath, "run", "-c", configPath);
             xpb.redirectErrorStream(true);
             xrayProcess = xpb.start();
             drainStream(xrayProcess.getInputStream());
 
-            // Ждём, пока Xray откроет SOCKS-порт
             if (!waitForPort("127.0.0.1", socksPort, 5000)) {
                 Log.e(TAG, "Xray SOCKS port did not open");
                 stopVpn();
                 return;
             }
 
-            // 2. Передаём FD в tun2socks
             int fd = vpnInterface.getFd();
-            // Убираем FD_CLOEXEC, чтобы дочерний процесс унаследовал дескриптор
             Os.fcntlInt(fd, OsConstants.F_SETFD, 0);
 
             ProcessBuilder tpb = new ProcessBuilder(
@@ -154,7 +148,7 @@ public class VlessVpnService extends VpnService {
     }
 
     private void drainStream(final InputStream is) {
-        logThread = new Thread(() -> {
+        Thread t = new Thread(() -> {
             try {
                 byte[] buf = new byte[1024];
                 int n;
@@ -163,8 +157,8 @@ public class VlessVpnService extends VpnService {
                 }
             } catch (Exception ignored) {}
         });
-        logThread.setDaemon(true);
-        logThread.start();
+        t.setDaemon(true);
+        t.start();
     }
 
     private void stopVpn() {
