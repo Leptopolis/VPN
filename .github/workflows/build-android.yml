@@ -21,14 +21,21 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Install buildozer deps
+      - name: Install buildozer & autotools dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y \
             build-essential git zip unzip \
-            autoconf libtool pkg-config zlib1g-dev \
+            autoconf automake libtool libltdl-dev \
+            pkg-config zlib1g-dev \
             libncurses5-dev libncursesw5-dev libtinfo6 \
-            cmake libffi-dev libssl-dev
+            cmake libffi-dev libssl-dev \
+            gettext texinfo
+
+      - name: Export autotools environment
+        run: |
+          echo "ACLOCAL_PATH=/usr/share/aclocal" >> $GITHUB_ENV
+          echo "LIBTOOLIZE=libtoolize" >> $GITHUB_ENV
 
       - name: Install Python build tools
         run: pip install buildozer cython
@@ -38,7 +45,6 @@ jobs:
           SDK_ROOT="$HOME/.buildozer/android/platform/android-sdk"
           mkdir -p "$SDK_ROOT/cmdline-tools"
           cd "$SDK_ROOT/cmdline-tools"
-
           if [ ! -d "latest" ]; then
             curl -fsSL -o cmdline-tools.zip \
               https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
@@ -46,13 +52,9 @@ jobs:
             mv cmdline-tools latest
             rm cmdline-tools.zip
           fi
-
-          # Создаём legacy-путь tools/bin/sdkmanager, который ожидает Buildozer
           mkdir -p "$SDK_ROOT/tools"
           ln -sfn "$SDK_ROOT/cmdline-tools/latest/bin" "$SDK_ROOT/tools/bin"
           ln -sfn "$SDK_ROOT/cmdline-tools/latest/lib" "$SDK_ROOT/tools/lib"
-
-          # Устанавливаем стабильные build-tools и platform-tools
           yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
             --sdk_root="$SDK_ROOT" \
             "build-tools;37.0.0" "platform-tools"
@@ -65,9 +67,7 @@ jobs:
 
       - name: Build APK
         working-directory: android
-        run: |
-          # Убираем «|| true», чтобы видеть реальные ошибки
-          yes | buildozer android debug
+        run: yes | buildozer android debug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
