@@ -40,17 +40,70 @@ class ConfigGenerator:
         }
 
     def _direct_outbound(self) -> dict:
-        return {"tag": "direct", "protocol": "freedom", "settings": {}}
+        return {
+            "tag": "direct",
+            "protocol": "freedom",
+            "settings": {},
+        }
 
     def _block_outbound(self) -> dict:
-        return {"tag": "block", "protocol": "blackhole", "settings": {}}
+        return {
+            "tag": "block",
+            "protocol": "blackhole",
+            "settings": {},
+        }
 
-    def generate_client_config(self, mode: Optional[str] = None) -> dict:
+    def _dns_outbound(self) -> dict:
+        return {
+            "tag": "dns-out",
+            "protocol": "dns",
+            "settings": {
+                "network": "tcp,udp",
+            },
+        }
+
+    def _build_dns_config(self) -> dict:
+        return {
+            "servers": [
+                {
+                    "address": "tcp://1.1.1.1",
+                    "port": 53,
+                    "skipFallback": True,
+                },
+                {
+                    "address": "tcp://8.8.8.8",
+                    "port": 53,
+                    "skipFallback": True,
+                },
+            ],
+            "queryStrategy": "UseIPv4",
+        }
+
+    def _build_routing_rules(self) -> list[dict]:
         s = self.settings
-        mode_val = mode or s.mode.value
-
         rules: list[dict] = []
 
+        # 1. TUN gateway / DNS route (fixes "no route to 10.0.0.2:53" for autoSystemDnsToGateway)
+        rules.append(
+            {
+                "type": "field",
+                "ip": ["10.0.0.1/32", "10.0.0.2/32"],
+                "port": "53",
+                "outboundTag": "dns-out",
+            }
+        )
+
+        # 2. Hijack all OS DNS queries (UDP/TCP 53) to Xray internal DNS
+        rules.append(
+            {
+                "type": "field",
+                "port": "53",
+                "network": "udp,tcp",
+                "outboundTag": "dns-out",
+            }
+        )
+
+        # 3. Block QUIC (UDP/443) to force TCP/HTTP2 in browsers
         if s.block_quic:
             rules.append(
                 {
@@ -61,6 +114,7 @@ class ConfigGenerator:
                 }
             )
 
+        # 4. Bypass private LAN ranges (after DNS hijack so router DNS isn't leaked)
         if s.bypass_lan:
             rules.append(
                 {
@@ -76,17 +130,24 @@ class ConfigGenerator:
                 }
             )
 
+        return rules
+
+    def generate_client_config(self, mode: Optional[str] = None) -> dict:
+        s = self.settings
+        mode_val = mode or s.mode.value
+
         base = {
             "log": {"loglevel": s.log_level},
-            "dns": {"servers": ["1.1.1.1", "8.8.8.8"]},
+            "dns": self._build_dns_config(),
             "outbounds": [
                 self._proxy_outbound(),
                 self._direct_outbound(),
                 self._block_outbound(),
+                self._dns_outbound(),
             ],
             "routing": {
                 "domainStrategy": "AsIs",
-                "rules": rules,
+                "rules": self._build_routing_rules(),
             },
         }
 
@@ -101,6 +162,12 @@ class ConfigGenerator:
                         "gateway": ["10.0.0.1/24"],
                         "autoSystemRoutingTable": ["0.0.0.0/0"],
                         "autoOutboundsInterface": "auto",
+                        "autoSystemDnsToGateway": True,
+                    },
+                    "sniffing": {
+                        "enabled": True,
+                        "destOverride": ["http", "tls", "quic"],
+                        "routeOnly": False,
                     },
                 }
             ]
