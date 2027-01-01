@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 from typing import Optional
 
 from core.models import AppSettings, VlessConfig, ConnectionMode
@@ -40,18 +41,10 @@ class ConfigGenerator:
         }
 
     def _direct_outbound(self) -> dict:
-        return {
-            "tag": "direct",
-            "protocol": "freedom",
-            "settings": {},
-        }
+        return {"tag": "direct", "protocol": "freedom", "settings": {}}
 
     def _block_outbound(self) -> dict:
-        return {
-            "tag": "block",
-            "protocol": "blackhole",
-            "settings": {},
-        }
+        return {"tag": "block", "protocol": "blackhole", "settings": {}}
 
     def _dns_outbound(self) -> dict:
         return {
@@ -59,6 +52,7 @@ class ConfigGenerator:
             "protocol": "dns",
             "settings": {
                 "network": "tcp,udp",
+                "hijack": True,
             },
         }
 
@@ -152,18 +146,28 @@ class ConfigGenerator:
         }
 
         if mode_val == ConnectionMode.TUN.value:
+            tun_settings = {
+                "name": s.tun_name,
+                "mtu": s.tun_mtu,
+                "gateway": ["10.0.0.1/24"],
+                "autoSystemRoutingTable": ["0.0.0.0/0"],
+                "autoOutboundsInterface": "auto",
+                "dns": ["1.1.1.1", "8.8.8.8"],
+            }
+
+            # autoSystemDnsToGateway работает только в Linux/FreeBSD
+            if sys.platform.startswith("linux") or sys.platform.startswith("freebsd"):
+                tun_settings["autoSystemDnsToGateway"] = True
+
+            # Защита от утечек DNS на Windows
+            if sys.platform.startswith("win"):
+                tun_settings["autoSystemWfpBlockLeak"] = ["dns", "misconfigtun"]
+
             base["inbounds"] = [
                 {
                     "tag": "tun-in",
                     "protocol": "tun",
-                    "settings": {
-                        "name": s.tun_name,
-                        "mtu": s.tun_mtu,
-                        "gateway": ["10.0.0.1/24"],
-                        "autoSystemRoutingTable": ["0.0.0.0/0"],
-                        "autoOutboundsInterface": "auto",
-                        "autoSystemDnsToGateway": True,
-                    },
+                    "settings": tun_settings,
                     "sniffing": {
                         "enabled": True,
                         "destOverride": ["http", "tls", "quic"],
