@@ -1,6 +1,5 @@
 from pathlib import Path
 import re
-import traceback
 
 SERVICE_XML = """
         <service
@@ -18,15 +17,21 @@ SERVICE_XML = """
 """
 
 
-def _patch_manifest(manifest_path: Path) -> None:
-    try:
-        text = manifest_path.read_text(encoding="utf-8")
-    except Exception as exc:
-        print(f"[p4a_hook] Cannot read {manifest_path}: {exc}")
+def _patch_target_manifest(toolchain) -> None:
+    dist_dir = getattr(toolchain._dist, "dist_dir", None)
+    if not dist_dir:
+        print("[p4a_hook] dist_dir not found, skipping")
         return
 
+    manifest_path = Path(dist_dir) / "src" / "main" / "AndroidManifest.xml"
+    if not manifest_path.exists():
+        print(f"[p4a_hook] manifest not found: {manifest_path}")
+        return
+
+    text = manifest_path.read_text(encoding="utf-8")
     modified = False
 
+    # 1. Добавляем <service> внутрь <application>
     if "org.example.vpn.VlessVpnService" not in text:
         if "</application>" in text:
             text = text.replace(
@@ -38,6 +43,7 @@ def _patch_manifest(manifest_path: Path) -> None:
         else:
             print(f"[p4a_hook] </application> not found in {manifest_path}")
 
+    # 2. Добавляем android:extractNativeLibs="true" в <application>
     if "android:extractNativeLibs" not in text:
         new_text = re.sub(
             r"<application\b",
@@ -50,66 +56,19 @@ def _patch_manifest(manifest_path: Path) -> None:
             modified = True
 
     if modified:
-        try:
-            manifest_path.write_text(text, encoding="utf-8")
-            print(f"[p4a_hook] Patched manifest: {manifest_path}")
-        except Exception as exc:
-            print(f"[p4a_hook] Cannot write {manifest_path}: {exc}")
-
-
-def _collect_manifest_candidates(toolchain) -> list[Path]:
-    candidates: list[Path] = []
-    ctx = getattr(toolchain, "ctx", None)
-    if ctx is None:
-        return candidates
-
-    for attr in ("dist_dir", "build_dir"):
-        base = getattr(ctx, attr, None)
-        if not base:
-            continue
-        base_path = Path(str(base))
-        if not base_path.exists():
-            continue
-
-        for rel in (
-            "src/main/AndroidManifest.xml",
-            "AndroidManifest.xml",
-            "templates/AndroidManifest.tmpl.xml",
-        ):
-            p = base_path / rel
-            if p.exists():
-                candidates.append(p)
-
-        try:
-            for p in base_path.rglob("AndroidManifest*.xml"):
-                if p not in candidates and p.is_file():
-                    candidates.append(p)
-        except Exception:
-            pass
-
-    return candidates
-
-
-def _patch_all(toolchain) -> None:
-    try:
-        candidates = _collect_manifest_candidates(toolchain)
-        if not candidates:
-            print("[p4a_hook] No AndroidManifest.xml candidates found yet.")
-            return
-        for p in candidates:
-            _patch_manifest(p)
-    except Exception:
-        print("[p4a_hook] Unexpected error:")
-        traceback.print_exc()
+        manifest_path.write_text(text, encoding="utf-8")
+        print(f"[p4a_hook] Patched target manifest: {manifest_path}")
+    else:
+        print("[p4a_hook] Target manifest already patched or nothing to do")
 
 
 # p4a lifecycle hooks
 def before_apk_build(toolchain) -> None:
-    _patch_all(toolchain)
+    _patch_target_manifest(toolchain)
 
 
 def before_apk_assemble(toolchain) -> None:
-    _patch_all(toolchain)
+    _patch_target_manifest(toolchain)
 
 
 def after_apk_build(toolchain) -> None:

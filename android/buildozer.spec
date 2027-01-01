@@ -10,7 +10,6 @@ source.exclude_patterns = settings.json,xray_config.json,*.pyc,*.pyo,*.log
 
 version = 0.1.0
 
-# pyjnius 1.7.0 убирает использование long и совместим с Cython 3.1+
 requirements = python3,kivy,pyjnius==1.7.0
 
 orientation = portrait
@@ -42,7 +41,7 @@ android.presplash_color = #1e1e2e
 # Ветка develop содержит рецепт pyjnius 1.7.0 и пин Cython<3.2
 p4a.branch = develop
 
-# Хук для патча AndroidManifest.xml
+# Хук для патча целевого AndroidManifest.xml
 p4a.hook = p4a_hook.py
 
 #
