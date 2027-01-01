@@ -11,33 +11,51 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: '3.11'
 
       - name: Install buildozer deps
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            build-essential git zip unzip openjdk-17-jdk \
+            build-essential git zip unzip \
             autoconf libtool pkg-config zlib1g-dev \
-            libncurses5-dev libncursesw5-dev libtinfo6 cmake libffi-dev libssl-dev
+            libncurses5-dev libncursesw5-dev libtinfo6 \
+            cmake libffi-dev libssl-dev
 
       - name: Install Python build tools
         run: pip install buildozer cython
 
-      - name: Preinstall stable build-tools
+      - name: Setup Android SDK cmdline-tools
         run: |
           SDK_ROOT="$HOME/.buildozer/android/platform/android-sdk"
-          # Ждём, пока Buildozer создаст SDK, или создаём каталог заранее
-          mkdir -p "$SDK_ROOT"
-          # Если sdkmanager ещё нет — Buildozer установит его сам позже,
-          # но мы можем использовать системный sdkmanager, если он есть.
-          if [ -x "$SDK_ROOT/tools/bin/sdkmanager" ]; then
-            yes | "$SDK_ROOT/tools/bin/sdkmanager" --sdk_root="$SDK_ROOT" "build-tools;37.0.0"
-          else
-            echo "sdkmanager ещё не установлен, пропускаем предустановку."
+          mkdir -p "$SDK_ROOT/cmdline-tools"
+          cd "$SDK_ROOT/cmdline-tools"
+
+          if [ ! -d "latest" ]; then
+            curl -fsSL -o cmdline-tools.zip \
+              https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+            unzip -q cmdline-tools.zip
+            mv cmdline-tools latest
+            rm cmdline-tools.zip
           fi
+
+          # Создаём legacy-путь tools/bin/sdkmanager, который ожидает Buildozer
+          mkdir -p "$SDK_ROOT/tools"
+          ln -sfn "$SDK_ROOT/cmdline-tools/latest/bin" "$SDK_ROOT/tools/bin"
+          ln -sfn "$SDK_ROOT/cmdline-tools/latest/lib" "$SDK_ROOT/tools/lib"
+
+          # Устанавливаем стабильные build-tools и platform-tools
+          yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
+            --sdk_root="$SDK_ROOT" \
+            "build-tools;37.0.0" "platform-tools"
 
       - name: Fetch Android binaries
         run: python scripts/fetch_android_bins.py
@@ -48,9 +66,8 @@ jobs:
       - name: Build APK
         working-directory: android
         run: |
-          yes | buildozer android debug || true
-          # Проверяем, что APK всё-таки собрался
-          ls -la bin/*.apk
+          # Убираем «|| true», чтобы видеть реальные ошибки
+          yes | buildozer android debug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
