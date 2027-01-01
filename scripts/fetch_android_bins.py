@@ -20,10 +20,12 @@ XRAY_ZIP_URL = (
     "https://github.com/XTLS/Xray-core/releases/latest/download/"
     "Xray-android-arm64-v8a.zip"
 )
+
+# tun2socks assets are ZIP archives, e.g. tun2socks-linux-arm64.zip
 TUN2SOCKS_API = "https://api.github.com/repos/xjasonlyu/tun2socks/releases/latest"
-TUN2SOCKS_FALLBACK = (
+TUN2SOCKS_FALLBACK_ZIP = (
     "https://github.com/xjasonlyu/tun2socks/releases/latest/download/"
-    "tun2socks-linux-arm64"
+    "tun2socks-linux-arm64.zip"
 )
 
 USER_AGENT = "vless-reality-vpn-builder/1.0"
@@ -59,7 +61,7 @@ def fetch_xray() -> Path:
     return dest_bin
 
 
-def _find_tun2socks_asset() -> str:
+def _find_tun2socks_zip_url() -> str:
     try:
         req = urllib.request.Request(
             TUN2SOCKS_API, headers={"User-Agent": USER_AGENT}
@@ -70,49 +72,52 @@ def _find_tun2socks_asset() -> str:
         assets = data.get("assets", [])
         names = [a["name"] for a in assets]
 
-        # 1. Explicit Android arm64 asset (if ever added)
+        # Prefer linux-arm64.zip (works on Android arm64)
         for name in names:
             lower = name.lower()
-            if "android" in lower and "arm64" in lower:
-                return next(a["browser_download_url"] for a in assets if a["name"] == name)
+            if "linux" in lower and "arm64" in lower and lower.endswith(".zip"):
+                return next(
+                    a["browser_download_url"]
+                    for a in assets
+                    if a["name"] == name
+                )
 
-        # 2. Linux arm64 static Go binary (works on Android arm64)
+        # Fallback: any asset with arm64
         for name in names:
             lower = name.lower()
-            if "linux" in lower and "arm64" in lower and lower.endswith((".zip", ".gz", ".tar.gz", "")):
-                if lower.endswith(".zip"):
-                    # handled below if zip
-                    continue
-                return next(a["browser_download_url"] for a in assets if a["name"] == name)
+            if "arm64" in lower:
+                return next(
+                    a["browser_download_url"]
+                    for a in assets
+                    if a["name"] == name
+                )
     except Exception as exc:
         print(f"[fetch] GitHub API check failed: {exc}")
 
-    return TUN2SOCKS_FALLBACK
+    return TUN2SOCKS_FALLBACK_ZIP
 
 
 def fetch_tun2socks() -> Path:
     dest_bin = LIB_DIR / "libtun2socks.so"
-    url = _find_tun2socks_asset()
+    url = _find_tun2socks_zip_url()
 
-    # If API returned a zip archive, extract binary from it
-    if url.lower().endswith(".zip"):
-        zip_path = LIB_DIR / "tun2socks.zip"
-        download(url, zip_path)
-        with zipfile.ZipFile(zip_path) as zf:
-            candidates = [
-                n for n in zf.namelist()
-                if "arm64" in n.lower() or n.endswith("/tun2socks") or n == "tun2socks"
-            ]
-            if not candidates:
-                candidates = [n for n in zf.namelist() if not n.endswith("/")]
-            if not candidates:
-                raise RuntimeError("No binary found inside tun2socks zip")
-            with zf.open(candidates[0]) as src, open(dest_bin, "wb") as dst:
-                shutil.copyfileobj(src, dst)
-        zip_path.unlink(missing_ok=True)
-    else:
-        download(url, dest_bin)
+    zip_path = LIB_DIR / "tun2socks.zip"
+    download(url, zip_path)
 
+    with zipfile.ZipFile(zip_path) as zf:
+        candidates = [
+            n for n in zf.namelist()
+            if not n.endswith("/") and ("tun2socks" in n.lower())
+        ]
+        if not candidates:
+            candidates = [n for n in zf.namelist() if not n.endswith("/")]
+        if not candidates:
+            raise RuntimeError("No binary found inside tun2socks zip")
+
+        with zf.open(candidates[0]) as src, open(dest_bin, "wb") as dst:
+            shutil.copyfileobj(src, dst)
+
+    zip_path.unlink(missing_ok=True)
     dest_bin.chmod(0o755)
     print(f"[fetch] tun2socks ready: {dest_bin} ({dest_bin.stat().st_size} bytes)")
     return dest_bin
