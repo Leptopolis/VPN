@@ -17,10 +17,9 @@ SERVICE_XML = """
 """
 
 
-def _patch_target_manifest(toolchain) -> None:
+def _patch_manifest(toolchain) -> None:
     dist_dir = getattr(toolchain._dist, "dist_dir", None)
     if not dist_dir:
-        print("[p4a_hook] dist_dir not found, skipping")
         return
 
     manifest_path = Path(dist_dir) / "src" / "main" / "AndroidManifest.xml"
@@ -31,7 +30,6 @@ def _patch_target_manifest(toolchain) -> None:
     text = manifest_path.read_text(encoding="utf-8")
     modified = False
 
-    # 1. Добавляем <service> внутрь <application>
     if "org.example.vpn.VlessVpnService" not in text:
         if "</application>" in text:
             text = text.replace(
@@ -43,32 +41,56 @@ def _patch_target_manifest(toolchain) -> None:
         else:
             print(f"[p4a_hook] </application> not found in {manifest_path}")
 
-    # 2. Добавляем android:extractNativeLibs="true" в <application>
-    if "android:extractNativeLibs" not in text:
-        new_text = re.sub(
-            r"<application\b",
-            '<application android:extractNativeLibs="true"',
-            text,
-            count=1,
-        )
-        if new_text != text:
-            text = new_text
-            modified = True
+    # Убираем extractNativeLibs из манифеста, если он там остался от прошлых патчей
+    if 'android:extractNativeLibs="true"' in text:
+        text = text.replace('android:extractNativeLibs="true"', "")
+        modified = True
 
     if modified:
         manifest_path.write_text(text, encoding="utf-8")
-        print(f"[p4a_hook] Patched target manifest: {manifest_path}")
-    else:
-        print("[p4a_hook] Target manifest already patched or nothing to do")
+        print(f"[p4a_hook] Patched manifest: {manifest_path}")
 
 
-# p4a lifecycle hooks
+def _patch_gradle(toolchain) -> None:
+    dist_dir = getattr(toolchain._dist, "dist_dir", None)
+    if not dist_dir:
+        return
+
+    gradle_path = Path(dist_dir) / "build.gradle"
+    if not gradle_path.exists():
+        print(f"[p4a_hook] build.gradle not found: {gradle_path}")
+        return
+
+    text = gradle_path.read_text(encoding="utf-8")
+    if "useLegacyPackaging" in text:
+        return
+
+    # Вставляем packagingOptions внутрь блока android { ... }
+    needle = re.search(r"android\s*\{", text)
+    if not needle:
+        print("[p4a_hook] android { block not found in build.gradle")
+        return
+
+    injection = """
+    packagingOptions {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+"""
+    pos = needle.end()
+    text = text[:pos] + injection + text[pos:]
+    gradle_path.write_text(text, encoding="utf-8")
+    print(f"[p4a_hook] Patched build.gradle: {gradle_path}")
+
+
 def before_apk_build(toolchain) -> None:
-    _patch_target_manifest(toolchain)
+    _patch_manifest(toolchain)
 
 
 def before_apk_assemble(toolchain) -> None:
-    _patch_target_manifest(toolchain)
+    _patch_manifest(toolchain)
+    _patch_gradle(toolchain)
 
 
 def after_apk_build(toolchain) -> None:

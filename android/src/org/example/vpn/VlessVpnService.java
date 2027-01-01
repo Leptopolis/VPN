@@ -116,7 +116,12 @@ public class VlessVpnService extends VpnService {
             }
 
             int fd = vpnInterface.getFd();
-            Os.fcntlInt(fd, OsConstants.F_SETFD, 0);
+            try {
+                // Снимаем FD_CLOEXEC, чтобы дочерний процесс tun2socks унаследовал дескриптор TUN
+                Os.fcntlInt(vpnInterface.getFileDescriptor(), OsConstants.F_SETFD, 0);
+            } catch (Exception e) {
+                Log.w(TAG, "fcntlInt failed: " + e);
+            }
 
             ProcessBuilder tpb = new ProcessBuilder(
                     tun2socksPath,
