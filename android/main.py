@@ -11,10 +11,10 @@ from kivy.uix.button import Button
 from kivy.uix.textinput import TextInput
 from kivy.uix.label import Label
 from kivy.uix.scrollview import ScrollView
-from kivy.uix.anchorlayout import AnchorLayout
 from kivy.clock import Clock
 from kivy.properties import BooleanProperty
 from kivy.core.window import Window
+from kivy.core.clipboard import Clipboard
 from kivy.metrics import dp, sp
 from kivy.graphics import Color, RoundedRectangle
 
@@ -46,27 +46,28 @@ SUCCESS = (0.651, 0.89, 0.631, 1)
 
 
 class StyledInput(TextInput):
-    def __init__(self, hint_text="", **kwargs):
+    def __init__(self, hint_text="", multiline=False, **kwargs):
         super().__init__(**kwargs)
         self.background_normal = ""
         self.background_color = INPUT
         self.foreground_color = TEXT
         self.hint_text_color = MUTED
         self.cursor_color = ACCENT
-        self.multiline = False
+        self.multiline = multiline
         self.size_hint_y = None
-        self.height = dp(52)
+        self.height = dp(96) if multiline else dp(50)
         self.font_size = sp(15)
-        self.padding = [dp(12), dp(8), dp(12), dp(8)]
+        self.padding = [dp(12), dp(10), dp(12), dp(10)]
         self.hint_text = hint_text
+        self.write_tab = False
 
 
 class Field(BoxLayout):
-    def __init__(self, label_text, hint_text="", text="", **kwargs):
+    def __init__(self, label_text, hint_text="", text="", multiline=False, **kwargs):
         super().__init__(**kwargs)
         self.orientation = "vertical"
         self.size_hint_y = None
-        self.height = dp(84)
+        self.height = dp(126) if multiline else dp(80)
         self.spacing = dp(4)
 
         lbl = Label(
@@ -74,14 +75,14 @@ class Field(BoxLayout):
             color=MUTED,
             font_size=sp(12),
             size_hint_y=None,
-            height=dp(22),
+            height=dp(20),
             halign="left",
             valign="middle",
         )
         lbl.bind(size=lambda *_: setattr(lbl, "text_size", lbl.size))
         self.add_widget(lbl)
 
-        self.input = StyledInput(hint_text=hint_text, text=text)
+        self.input = StyledInput(hint_text=hint_text, text=text, multiline=multiline)
         self.add_widget(self.input)
 
     @property
@@ -99,8 +100,8 @@ class MainScreen(BoxLayout):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.orientation = "vertical"
-        self.padding = [dp(16), dp(18), dp(16), dp(12)]
-        self.spacing = dp(10)
+        self.padding = [dp(12), dp(12), dp(12), dp(10)]
+        self.spacing = dp(8)
 
         self._last_service_log = ""
 
@@ -109,7 +110,6 @@ class MainScreen(BoxLayout):
             self._bg_rect = RoundedRectangle(pos=self.pos, size=self.size)
         self.bind(pos=self._update_bg, size=self._update_bg)
 
-        # Заголовок
         self.add_widget(
             Label(
                 text="VLESS Reality VPN",
@@ -121,30 +121,49 @@ class MainScreen(BoxLayout):
             )
         )
 
-        # Прокручиваемая форма (адаптивная ширина, максимум 520dp)
         scroll = ScrollView(size_hint=(1, 1), do_scroll_x=False)
-        anchor = AnchorLayout(
-            anchor_x="center",
-            anchor_y="top",
-            size_hint=(1, None),
-        )
-
-        self.form = BoxLayout(
+        form = BoxLayout(
             orientation="vertical",
             spacing=dp(8),
-            size_hint=(None, None),
-            width=dp(520),
-            padding=[0, 0, 0, dp(10)],
+            size_hint_y=None,
+            padding=[dp(4), 0, dp(4), dp(8)],
         )
-        self.form.bind(minimum_height=self.form.setter("height"))
-        anchor.add_widget(self.form)
+        form.bind(minimum_height=form.setter("height"))
 
-        self.link_field = Field("VLESS-ссылка", "vless://uuid@ip:443?...", "")
-        self.form.add_widget(self.link_field)
+        # Поле ссылки — многострочное, чтобы помещалась длинная vless://
+        self.link_field = Field(
+            "VLESS-ссылка",
+            "vless://uuid@ip:443?...",
+            "",
+            multiline=True,
+        )
+        form.add_widget(self.link_field)
 
-        self.parse_btn = self._make_button("Разобрать ссылку", ACCENT)
+        # Кнопки импорта
+        link_btns = BoxLayout(size_hint_y=None, height=dp(46), spacing=dp(8))
+        self.paste_btn = Button(
+            text="Вставить из буфера",
+            background_normal="",
+            background_color=ACCENT,
+            color=(0.067, 0.067, 0.11, 1),
+            font_size=sp(14),
+            bold=True,
+        )
+        self.paste_btn.bind(on_press=self.paste_from_clipboard)
+
+        self.parse_btn = Button(
+            text="Разобрать ссылку",
+            background_normal="",
+            background_color=ACCENT,
+            color=(0.067, 0.067, 0.11, 1),
+            font_size=sp(14),
+            bold=True,
+        )
         self.parse_btn.bind(on_press=self.parse_link)
-        self.form.add_widget(self.parse_btn)
+
+        link_btns.add_widget(self.paste_btn)
+        link_btns.add_widget(self.parse_btn)
+        form.add_widget(link_btns)
 
         self.server_field = Field("IP / домен сервера", "91.x.x.x", "")
         self.port_field = Field("Порт", "443", "443")
@@ -163,28 +182,34 @@ class MainScreen(BoxLayout):
             self.sni_field,
             self.flow_field,
         ):
-            self.form.add_widget(f)
+            form.add_widget(f)
 
-        scroll.add_widget(anchor)
+        scroll.add_widget(form)
         self.add_widget(scroll)
 
-        # Статус
         self.status_label = Label(
             text="Статус: Отключено",
             color=MUTED,
             font_size=sp(15),
             size_hint_y=None,
-            height=dp(30),
+            height=dp(28),
         )
         self.add_widget(self.status_label)
 
-        # Кнопка подключения
-        self.connect_btn = self._make_button("Подключиться", SUCCESS, big=True)
+        self.connect_btn = Button(
+            text="Подключиться",
+            size_hint_y=None,
+            height=dp(58),
+            background_normal="",
+            background_color=SUCCESS,
+            color=(0.067, 0.067, 0.11, 1),
+            font_size=sp(17),
+            bold=True,
+        )
         self.connect_btn.bind(on_press=self.toggle_vpn)
         self.add_widget(self.connect_btn)
 
-        # Строка "Логи:" + Очистить
-        log_header = BoxLayout(size_hint_y=None, height=dp(32), spacing=dp(8))
+        log_header = BoxLayout(size_hint_y=None, height=dp(30), spacing=dp(8))
         lbl = Label(
             text="Логи:",
             color=MUTED,
@@ -208,7 +233,6 @@ class MainScreen(BoxLayout):
         log_header.add_widget(clear_btn)
         self.add_widget(log_header)
 
-        # Логи
         self.log_output = TextInput(
             readonly=True,
             background_normal="",
@@ -216,7 +240,7 @@ class MainScreen(BoxLayout):
             foreground_color=MUTED,
             cursor_color=ACCENT,
             size_hint_y=None,
-            height=dp(120),
+            height=dp(110),
             font_size=sp(11),
             padding=[dp(10), dp(6), dp(10), dp(6)],
         )
@@ -228,29 +252,10 @@ class MainScreen(BoxLayout):
             self.log(f"[Предупреждение] JNI недоступен: {_JNI_ERROR}")
 
         Clock.schedule_interval(self._poll_service_log, 1.0)
-        Window.bind(size=self._update_form_width)
-
-    def _update_form_width(self, *_):
-        # Ограничиваем ширину формы до 520dp, но не больше ширины окна с отступами
-        max_w = dp(520)
-        available = Window.width - dp(32)
-        self.form.width = min(max_w, available)
 
     def _update_bg(self, *args):
         self._bg_rect.pos = self.pos
         self._bg_rect.size = self.size
-
-    def _make_button(self, text, color, big=False):
-        return Button(
-            text=text,
-            size_hint_y=None,
-            height=dp(60) if big else dp(46),
-            background_normal="",
-            background_color=color,
-            color=(0.067, 0.067, 0.11, 1),
-            font_size=sp(17) if big else sp(14),
-            bold=True,
-        )
 
     def _clear_logs(self):
         self.log_output.text = ""
@@ -291,6 +296,17 @@ class MainScreen(BoxLayout):
                         self.log("[svc] " + line)
         except Exception:
             pass
+
+    def paste_from_clipboard(self, *_):
+        try:
+            text = Clipboard.paste() or ""
+            if not text.strip():
+                self.log("[Предупреждение] Буфер обмена пуст.")
+                return
+            self.link_field.text = text
+            self.log("[OK] Ссылка вставлена из буфера.")
+        except Exception as e:
+            self.log(f"[Ошибка] Не удалось вставить из буфера: {e}")
 
     def load_settings(self):
         try:
